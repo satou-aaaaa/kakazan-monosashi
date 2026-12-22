@@ -19,7 +19,7 @@ const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: 
 const firstClose = async (q) => { if (await q.locator("#howto[open]").count()) await q.click("#howto-ok"); if (await q.evaluate(() => !!(window.Core && Core.coach && Core.coach.active()))) { await q.evaluate(() => { Core.coach.leave(); scrollTo(0, 0); }); await q.waitForTimeout(100); } }; // はじめての練習の吹き出しをやめてホームへ（sync-template の migrateFirstQa が足した）
 const G = createRequire(import.meta.url)(path.join(root, "data.js"));
 
-const PINS = "nijo:4:0:1,fuji:4:1:1,oshima:3:1:1,yufu:0:1:1,nantai:2:0:0,yonemaru:1:1:1,abu:0:1:1,kawaru:0:0.3.1:2;ontake:1:0:0,kyu:1:2.1:0,yotei:3:0:0,daisen:2:0:1,zou:1:3.0.2:1,numazawa:3:0:0,abu:1:0:0,fukue:1:0:0;unzen:1:1:1,ontake:4:1:1,shizuka:0:3.0.1:0,sanbe:1:1:1,numazawa:4:0:0,nantai:4:1:1,yonemaru:0:0:0,kawaru:1:0.3.1:3"; // 過去の日の問題の印（変わったら過去の日の問題が変わった印。種類・言い方・火山は足すだけでも変わる）
+const PINS = "nijo:4:0:1,fuji:4:1:1,oshima:3:1:1,yufu:0:1:1,nantai:2:0:0,yonemaru:1:1:1,abu:0:1:1,kawaru:0:0.3.1:2;ontake:1:0:0,kyu:1:2.1:0,yotei:3:0:0,daisen:2:0:1,zou:1:3.0.2:1,numazawa:3:0:0,abu:1:0:0,fukue:1:0:0;unzen:5:0:0,teigi:1:1.2:1,haruna:4:1:1,yoko:0:1:1,numazawa:4:0:0,fukue:4:0:0,yonemaru:4:0:0,nen2003:2:2.3.0:3"; // 過去の日の問題の印（変わったら過去の日の問題が変わった印。種類・言い方・火山は足すだけでも変わる）
 // ---- 1. 問題の作り方（ブラウザを使わない）----
 // 活火山の定義と火山ごとの年代（ゲームとは別に書いた表。data.js の答えがこれと合うかを見る）
 // 定義：気象庁「活火山とは」 https://www.jma.go.jp/jma/kishou/know/kazan/katsukazan_toha/katsukazan_toha.html 「概ね過去1万年以内に噴火した火山及び現在活発な噴気活動のある火山」・111
@@ -79,13 +79,14 @@ const SRCOK = /^https:\/\/(www\.jma\.go\.jp\/jma\/|www\.data\.jma\.go\.jp\/vois\
 }
 {
   // 今日の5問・上級の組み方（3年分）
-  const bad = [], cover = new Set(); let sameAsPrev = 0, prev = "";
+  const bad = [], cover = new Set(); let sameAsPrev = 0, prev = "", prevHk = [];
   const d0 = Date.parse("2026-11-27");
   for (let i = 0; i < 365 * 3; i++) {
     const d = new Date(d0 + i * 864e5).toISOString().slice(0, 10), dl = G.dailyTags(d), hl = G.hardTags(d);
     const dk = dl.map((t) => t.split("|")[0]), hk = hl.map((t) => t.split("|")[0]);
     if (dl.length !== 5 || new Set(dk).size !== 5 || dk.map((k) => G.BY[k].lv).join() !== "0,0,1,1,2") bad.push(d + " 今日");
-    if (hl.length !== 3 || new Set(hk).size !== 3 || hk.some((k) => G.BY[k].lv !== 2) || hk.includes(dk[4])) bad.push(d + " 上級");
+    if (hl.length !== 3 || new Set(hk).size !== 3 || hk.some((k) => G.BY[k].lv !== 2) || hk.includes(dk[4]) || (d > "2026-12-24" && prevHk.some((k) => hk.includes(k)))) bad.push(d + " 上級");
+    prevHk = hk;
     if (JSON.stringify(dl) !== JSON.stringify(G.dailyTags(d))) bad.push(d + " 同じにならない");
     if (dk.join() === prev) sameAsPrev++; prev = dk.join();
     if (i < 60) [...dk, ...hk].forEach((k) => cover.add(k));
@@ -108,8 +109,8 @@ const SRCOK = /^https:\/\/(www\.jma\.go\.jp\/jma\/|www\.data\.jma\.go\.jp\/vois\
   }
   // 過去の日の問題が変わらない（data.js を直したときの見張り。値は 2026-11-27 に作ったもの）
   // 1問目だけでなく、いくつかの日の5問と上級3問の全部（種類と言い方・選び肢の印）を見る（種類や言い方を足すと、全部の日の問題が変わるため。shigaisen-yomi #1 の CodeRabbit）
-  const snap = ["2026-11-27", "2026-11-28", "2027-01-01"].map((d) => [...G.dailyTags(d), ...G.hardTags(d)].map((t) => { const P = G.make(t); return `${P.kind}:${P.v}:${P.opts.indexOf(P.ans)}`; }).join(",")).join(";"); // 選び肢の並び（答えの位置）も見る（PR #1 の CodeRabbit）
-  check("過去の日（2026-11-27・11-28・2027-01-01）の5問と上級3問が作ったときのまま（種類・言い方を足す・並べ替える・消すと変わる）", snap === PINS, snap);
+  const snap = ["2026-11-27", "2026-11-28", "2026-12-23"].map((d) => [...G.dailyTags(d), ...G.hardTags(d)].map((t) => { const P = G.make(t); return `${P.kind}:${P.v}:${P.opts.indexOf(P.ans)}`; }).join(",")).join(";"); // 選び肢の並び（答えの位置）も見る（PR #1 の CodeRabbit）
+  check("過去の日（2026-11-27・11-28・12-23）の5問と上級3問が作ったときのまま（種類・言い方を足す・並べ替える・消すと変わる）", snap === PINS, snap);
 }
 
 // ---- 2. ファイルの中身 ----
