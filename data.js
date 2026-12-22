@@ -93,6 +93,19 @@
   // part:pickN:begin（shared-workflows の template/parts/data/pickN.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
   function pickN(R, a, n) { return shuffle(R, a).slice(0, n); }
   // part:pickN:end
+  // 数の選び肢を、正解が大きさの真ん中ばかりにならないよう作る（そうしないと「真ん中を選べば当たる」）。正解より小さいまちがいの個数を、取れる範囲で等しい確率で決める。数でない・上下が足りないときは今までどおり a の先頭から
+  // 2027-01-02 より前の日の問題は、作ったときのまま（rankOn。QA の PINS が見張る）
+  let rankOn = true;
+  const numOf = (x) => { const ms = String(x).replace(/(\d),(?=\d{3})/g, "$1").match(/-?\d+(?:\.\d+)?万?/g); return ms && ms.length === 1 ? parseFloat(ms[0]) * (ms[0].endsWith("万") ? 1e4 : 1) : NaN; };
+  function pickByRank(R, ans, a, n) {
+    const x = numOf(ans), v = a.map(numOf);
+    if (rankOn && !isNaN(x) && a.length >= n && v.every((y) => !isNaN(y) && y !== x)) {
+      const lo = a.filter((_, i) => v[i] < x), hi = a.filter((_, i) => v[i] > x);
+      const min = Math.max(0, n - hi.length), max = Math.min(n, lo.length);
+      if (min <= max) { const r = ri(R, min, max); return [...lo.slice(0, r), ...hi.slice(0, n - r)]; }
+    }
+    return a.slice(0, n);
+  }
   const MEDIA = { hantei: "活火山？", kurabe: "物差しくらべ", kihon: "活火山のきほん" };
 
   // 1万年の物差しの位置（0＝1万年前・1＝いま）。1万年より前は -1（物差しの外）
@@ -135,9 +148,12 @@
   const TRIOS = [0, 1, 2].map(trios);
   const CSIT = ["物差しの上で「いま」にいちばん近い噴火は？", "いちばん最近に噴火したのは、どの火山？", "3つの火山。いちばん新しい噴火はどれ？"];
   const optOf = (id) => `${VB[id].name}（${VB[id].when}）`;
+  // 3つの選び肢の数（numOf）で、答え（いちばん新しい）が小さい順の何番目かごとに組を分ける。新しい作り方では、番目を等しい確率で決めてから組を選ぶ（そうしないと答えがいつも真ん中の数になる）
+  const RANKS = [0, 1, 2].map((lv) => { const g = [[], [], [], []]; for (const t of TRIOS[lv]) { const best = t.slice().sort((p, q) => VB[p].age - VB[q].age)[0], v = t.map((x) => numOf(optOf(x))); g[v.some(isNaN) || new Set(v).size !== 3 ? 3 : [...v].sort((p, q) => p - q).indexOf(numOf(optOf(best)))].push(t); } return g.filter((x) => x.length); });
   function trio(lv) {
     return (R) => {
-      const t = TRIOS[lv][ri(R, 0, TRIOS[lv].length - 1)], si = ri(R, 0, CSIT.length - 1), ord = shuffle(R, t), best = t.slice().sort((p, q) => VB[p].age - VB[q].age)[0];
+      const pool = rankOn ? RANKS[lv][ri(R, 0, RANKS[lv].length - 1)] : TRIOS[lv];
+      const t = pool[ri(R, 0, pool.length - 1)], si = ri(R, 0, CSIT.length - 1), ord = shuffle(R, t), best = t.slice().sort((p, q) => VB[p].age - VB[q].age)[0];
       const why = `${t.slice().sort((p, q) => VB[p].age - VB[q].age).map((x) => `${VB[x].name} ${agoStr(VB[x].age)}`).join("・")}。いちばん新しいのは${VB[best].name}です。`;
       return { type: "act", media: MEDIA.kurabe, q: CSIT[si], opts: ord.map(optOf), ans: optOf(best), volc: ord, why, src: [...new Set(t.flatMap((x) => VB[x].src))].slice(0, 3), v: `${si}:${ord.join(".")}` };
     };
@@ -146,13 +162,13 @@
     key: "「年」で書いた噴火は、いまの年から引くと何年前かがわかります。", why: "", src: ["souran"], make: trio(lv) });
 
   // 決まりの問題。ans：答え、ws：まちがいの選び肢の候補（やさしいは2つ、ほかは3つ使う）、sit：問いの言い方
-  function fact(col, sit, ans, ws) {
+  function fact(col, sit, ans, ws0, more = [], drop = []) {
     return (R, lv) => {
-      const si = ri(R, 0, sit.length - 1), ds = pickN(R, ws, lv === 0 ? 2 : 3);
+      const ws = rankOn ? [...ws0.filter((w) => !drop.includes(w)), ...more] : ws0, si = ri(R, 0, sit.length - 1), ds = pickByRank(R, ans, shuffle(R, ws), lv === 0 ? 2 : 3);
       return { type: "fact", media: MEDIA[col], q: sit[si], opts: shuffle(R, [ans, ...ds]), ans, v: `${si}:${ds.map((d) => ws.indexOf(d)).join(".")}` };
     };
   }
-  const F = (id, lv, src, name, look, key, why, sit, ans, ws) => ({ id, lv, a: -1, ans, grp: null, gwhy: "", col: "kihon", name, look, key, why, src, make: fact("kihon", sit, ans, ws) });
+  const F = (id, lv, src, name, look, key, why, sit, ans, ws, more, drop) => ({ id, lv, a: -1, ans, grp: null, gwhy: "", col: "kihon", name, look, key, why, src, make: fact("kihon", sit, ans, ws, more, drop) });
 
   const KINDS = [
     // ---- やさしい ----
@@ -164,13 +180,13 @@
     V("nijo", "1500万年前は、1万年よりずっと前です。"),
     F("teigi", 0, ["toha"], "活火山は「おおむね過去1万年」", "人の一生より、ずっと長い物差しです。", "活火山は、おおむね過去1万年以内に噴火した火山などです。",
       "気象庁は活火山を「概ね過去1万年以内に噴火した火山及び現在活発な噴気活動のある火山」としています。",
-      ["活火山は、おおむね過去何年以内に噴火した火山？", "活火山の定義の物差しの長さは？", "「活火山」と呼ぶのは、過去どれくらいの間に噴火した火山？"], "1万年", ["10年", "100年", "100万年", "1億年"]),
+      ["活火山は、おおむね過去何年以内に噴火した火山？", "活火山の定義の物差しの長さは？", "「活火山」と呼ぶのは、過去どれくらいの間に噴火した火山？"], "1万年", ["10年", "100年", "100万年", "1億年"], ["1000年", "10万年"], ["1億年"]),
     F("kyu", 0, ["toha", "aist"], "「休火山」「死火山」はいまは使わない", "昔の呼び方です。", "かつての「休火山」「死火山」という呼び方は、いまは使いません。",
       "昔は噴火していない火山を休火山・死火山と呼びました。産総研は、いまは使わないとしています。",
       ["「休火山」「死火山」という呼び方は、いまは？", "いま静かな火山を「休火山」と呼ぶ？", "「死火山」という言葉の、いまの扱いは？"], "いまは使わない", ["いまも正式に使う", "噴火した山だけに使う", "海の火山だけに使う", "気象庁が毎年決める"]),
     F("bai", 0, ["toha"], "1万年は100年の100倍", "人の一生を100年として数えます。", "1万年は、100年（人の一生くらい）の100倍の長さです。",
       "10000÷100＝100。活火山の物差しは、人の一生を100回つないだくらいの長さです。",
-      ["1万年は、100年の何倍？", "人の一生を100年とすると、1万年は何回分？", "活火山の物差し（1万年）は、100年の何倍？"], "100倍", ["10倍", "2倍", "1000倍", "1万倍"]),
+      ["1万年は、100年の何倍？", "人の一生を100年とすると、1万年は何回分？", "活火山の物差し（1万年）は、100年の何倍？"], "100倍", ["10倍", "2倍", "1000倍", "1万倍"], ["5倍", "10万倍"]),
     C(0, "書いてある年代のうち、いちばん数の小さい「年前」は？"),
     // ---- ふつう ----
     V("bandai", "1888年は、いまから100年より前です。"),
@@ -188,7 +204,7 @@
     V("haruna", "6世紀は、いまから約1500年前です。"),
     F("kazu", 1, ["toha"], "日本の活火山は111", "100より少し多いです。", "日本の活火山は111あります（気象庁）。",
       "気象庁によると、日本の活火山は111です。2017年に男体山が加わって111になりました。",
-      ["日本の活火山はいくつ？", "気象庁が数える、日本の活火山の数は？", "いまの日本の活火山の数は？"], "111", ["11", "51", "300", "1111"]),
+      ["日本の活火山はいくつ？", "気象庁が数える、日本の活火山の数は？", "いまの日本の活火山の数は？"], "111", ["11", "51", "300", "1111"], ["33", "500"]),
     F("funki", 1, ["toha"], "噴気が活発な火山も活火山", "定義には「及び」があります。", "1万年以内の噴火か、いま活発な噴気活動。どちらかで活火山です。",
       "定義は「概ね過去1万年以内に噴火した火山及び現在活発な噴気活動のある火山」です。",
       ["噴火は1万年より前。でも、いま活発な噴気がある火山は？", "最後の噴火が古くても、噴気が活発なら？", "噴火は古くても、いま噴気が活発。活火山の定義では？"], "活火山に入る", ["活火山に入らない", "噴火警戒レベルで決める", "高さで決める", "温泉があれば入る"]),
@@ -206,7 +222,7 @@
     V("fukue", "2300〜2400年前の活動です。"),
     F("nen2003", 2, ["toha"], "1万年の定義は2003年から", "その前は「過去2000年」でした。", "いまの定義（過去1万年）は、2003年に火山噴火予知連絡会が決めました。",
       "1991年は過去約2000年でしたが、数千年休んでから噴火する例もあり、2003年に1万年へ広げました。",
-      ["「過去1万年」の定義が決まったのは何年？", "火山噴火予知連絡会がいまの定義にしたのは？", "活火山の物差しが1万年になったのは何年？"], "2003年", ["1950年", "1975年", "1991年", "2017年"]),
+      ["「過去1万年」の定義が決まったのは何年？", "火山噴火予知連絡会がいまの定義にしたのは？", "活火山の物差しが1万年になったのは何年？"], "2003年", ["1950年", "1975年", "1991年", "2017年"], ["2008年", "2011年"]),
     F("zou", 2, ["press"], "2017年に男体山が加わり111に", "栃木県の山です。", "2017年、男体山が加わり、活火山は110から111になりました。",
       "1万年以内に噴火していた研究がまとまり、2017年に男体山が活火山になりました（110→111）。",
       ["2017年に活火山に加わった山は？", "活火山が110から111になったとき、加わったのは？", "1万年以内の噴火がわかり、2017年に活火山になったのは？"], "男体山", ["富士山", "大山", "桜島", "二上山"]),
@@ -229,6 +245,8 @@
   function make(tag) {
     const [kind] = String(tag).split("|"), k = Object.prototype.hasOwnProperty.call(BY, kind) ? BY[kind] : null;
     if (!k) return null;
+    const dt = String(tag).match(/\d{4}-\d{2}-\d{2}/);
+    rankOn = !dt || dt[0] >= "2027-01-02";
     const p = k.make(rng(seedOf(tag)), k.lv);
     const v = k.volc, svg = v ? mountSvg(v) : "";
     const card = v ? { vname: v.name, yomi: v.yomi, pref: v.pref, when: v.when, more: v.more, label: v.label, fumi: v.fumi } : null;
